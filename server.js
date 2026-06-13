@@ -8,6 +8,22 @@ const server = http.createServer(app);
 // 讓 Socket.IO 附加到這個 HTTP 伺服器上，負責即時雙向通訊
 const io = new Server(server);
 
+// 加入簡易的密碼保護 (HTTP Basic Auth)
+app.use((req, res, next) => {
+    // 讀取並解析瀏覽器傳來的 Authorization 授權資料
+    const b64auth = (req.headers.authorization || '').split(' ')[1] || '';
+    const [login, password] = Buffer.from(b64auth, 'base64').toString().split(':');
+
+    // 檢查輸入的密碼是否為 'fifa2026' (考量到方便性，帳號或密碼欄位擇一輸入即可)
+    if (password === 'fifa2026' || login === 'fifa2026') {
+        return next(); // 密碼正確，放行進入下一關
+    }
+
+    // 密碼錯誤或尚未驗證，要求瀏覽器跳出內建的帳密輸入視窗
+    res.set('WWW-Authenticate', 'Basic realm="Private Chatroom"');
+    res.status(401).send('存取被拒絕：請輸入正確的進入密碼。');
+});
+
 // 告訴伺服器：如果有靜態檔案需求（例如 HTML、CSS），請去 public 資料夾找
 app.use(express.static('public'));
 
