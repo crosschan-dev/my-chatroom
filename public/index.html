@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>簡易網路聊天室</title>
+    <style>
+        body { margin: 0; padding-bottom: 3rem; font-family: sans-serif; }
+        #form { background: #ddd; padding: 0.25rem; position: fixed; bottom: 0; left: 0; right: 0; display: flex; height: 3rem; box-sizing: border-box; }
+        #input { border: none; padding: 0 1rem; flex-grow: 1; border-radius: 2rem; margin: 0.25rem; font-size: 1rem; }
+        #input:focus { outline: none; }
+        #form > button { background: #333; border: none; padding: 0 1.5rem; margin: 0.25rem; border-radius: 3px; color: #fff; cursor: pointer; font-size: 1rem; }
+        #voice-btn { background: #555; padding: 0 1rem; }
+        #messages { list-style-type: none; margin: 0; padding: 0; }
+        #messages > li { padding: 0.5rem 1rem; }
+        #messages > li:nth-child(odd) { background: #efefef; }
+    </style>
+</head>
+<body>
+    <!-- 顯示訊息的列表 -->
+    <ul id="messages"></ul>
+    
+    <!-- 輸入訊息的表單 -->
+    <form id="form" action="">
+        <input id="input" autocomplete="off" placeholder="輸入訊息..." />
+        <button type="button" id="voice-btn" title="語音輸入">🎤</button>
+        <button type="submit">發送</button>
+    </form>
+
+    <!-- 載入 Socket.IO 提供的客戶端腳本 -->
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        // 建立與伺服器的連線，並加入繞過 Localtunnel 警告頁面的標頭
+        const socket = io({
+            extraHeaders: {
+                "Bypass-Tunnel-Reminder": "true"
+            }
+        });
+
+        // 剛進入網頁時，跳出對話框請使用者輸入暱稱
+        let username = prompt('請輸入您的暱稱：');
+        if (!username) {
+            username = '匿名使用者'; // 如果沒有輸入，給予預設名稱
+        }
+
+        // 產生一個隨機顏色 (使用 HSL 色相環 0~360，並固定飽和度與亮度確保文字清晰)
+        const userColor = `hsl(${Math.floor(Math.random() * 360)}, 70%, 40%)`;
+        
+        // 發送加入聊天室的事件給伺服器
+        socket.emit('user joined', username);
+
+        const form = document.getElementById('form');
+        const input = document.getElementById('input');
+        const messages = document.getElementById('messages');
+        const voiceBtn = document.getElementById('voice-btn');
+
+        // 當表單送出時執行
+        form.addEventListener('submit', (e) => {
+            e.preventDefault(); // 防止頁面重新載入
+            if (input.value) {
+                // 將暱稱與訊息包裝成一個資料物件，發送到伺服器
+                socket.emit('chat message', {
+                    user: username,
+                    color: userColor,
+                    text: input.value
+                });
+                input.value = ''; // 清空輸入框
+            }
+        });
+
+        // 設定語音辨識 (Web Speech API)
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (SpeechRecognition) {
+            const recognition = new SpeechRecognition();
+            recognition.lang = 'zh-TW'; // 設定辨識語言為繁體中文
+            
+            // 當按下語音按鈕時開始錄音
+            voiceBtn.addEventListener('click', () => {
+                recognition.start();
+                voiceBtn.textContent = '錄音中...';
+                voiceBtn.style.backgroundColor = '#e74c3c'; // 變成紅色提示錄音中
+            });
+
+            // 辨識完成後取得文字
+            recognition.addEventListener('result', (event) => {
+                const transcript = event.results[0][0].transcript;
+                input.value += transcript; // 將辨識出的文字附加到輸入框中
+            });
+
+            // 錄音結束或發生錯誤時恢復按鈕狀態
+            const resetVoiceBtn = () => {
+                voiceBtn.textContent = '🎤';
+                voiceBtn.style.backgroundColor = '';
+            };
+            recognition.addEventListener('end', resetVoiceBtn);
+            recognition.addEventListener('error', resetVoiceBtn);
+        } else {
+            voiceBtn.style.display = 'none'; // 若瀏覽器不支援語音辨識則隱藏按鈕
+        }
+
+        // 建立一個將訊息加入畫面的共用函式
+        function addMessageToDOM(data) {
+            const item = document.createElement('li');
+            
+            // 建立一個 <span> 元素用來放置暱稱，並套用使用者的專屬顏色
+            const nameSpan = document.createElement('span');
+            nameSpan.style.color = data.color || '#000';
+            nameSpan.style.fontWeight = 'bold'; // 順便加粗名字讓它更明顯
+            nameSpan.textContent = data.user;
+            
+            item.appendChild(nameSpan);
+            item.appendChild(document.createTextNode(`: ${data.text}`)); // 將對話內容接在名字後面
+            messages.appendChild(item);
+        }
+
+        // 接收剛連線時伺服器傳來的歷史紀錄
+        socket.on('chat history', (history) => {
+            history.forEach(data => {
+                addMessageToDOM(data);
+            });
+            // 讓視窗自動捲動到最底部
+            window.scrollTo(0, document.body.scrollHeight);
+        });
+
+        // 接收來自伺服器的 'chat message' 廣播
+        socket.on('chat message', (data) => {
+            addMessageToDOM(data);
+            window.scrollTo(0, document.body.scrollHeight);
+        });
+
+        // 接收來自伺服器的 'system message' 系統廣播
+        socket.on('system message', (msg) => {
+            const item = document.createElement('li');
+            item.textContent = msg;
+            item.style.fontStyle = 'italic'; // 用斜體字區分系統訊息
+            item.style.color = '#888'; // 用灰色字區分
+            messages.appendChild(item);
+            window.scrollTo(0, document.body.scrollHeight);
+        });
+    </script>
+</body>
+</html>
